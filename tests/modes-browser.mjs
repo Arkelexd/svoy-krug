@@ -50,7 +50,9 @@ try {
   assert.equal(await h.getByRole('button', { name: 'Открыть кнопки', exact: true }).isDisabled(), true);
   await h.screenshot({ path: path.join(root, 'test-results', 'waiting-for-player.png'), fullPage: true });
   release(); await h.getByText('Вопрос загружен: 2/2', { exact: true }).waitFor();
-  await a.getByRole('checkbox', { name: 'Риск ×2', exact: true }).check();
+  // The checked state is confirmed by the server, after the click's DOM event.
+  await a.getByRole('checkbox', { name: 'Риск ×2', exact: true }).click();
+  await a.waitForFunction(() => document.querySelector('input[aria-label="Риск ×2"]')?.checked === true);
   await h.getByRole('button', { name: 'Открыть кнопки', exact: true }).click();
   await a.getByRole('button', { name: /Я знаю ответ/ }).click();
   await a.getByRole('textbox', { name: 'Ваш ответ' }).fill('Ответ 1'); await a.getByRole('button', { name: 'Ответить', exact: true }).click();
