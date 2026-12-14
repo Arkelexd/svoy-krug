@@ -60,6 +60,7 @@ try {
   await h.getByRole('status').filter({ hasText: 'готов: 2 вопросов' }).waitFor(); const id = await h.locator('.room-code>b').innerText();
   await h.getByLabel('Открытие кнопок').selectOption('host'); await h.waitForFunction(() => document.querySelector('select').value === 'host');
   await h.getByLabel('Открытие кнопок').selectOption('players');
+  await h.waitForFunction(() => document.querySelector('select').value === 'players');
   const a = await join(id, 'Аня'); let release; const gate = new Promise(resolve => { release = resolve; });
   const b = await join(id, 'Борис', p => p.route('**/media/**', async route => { await gate; await route.continue(); }));
   const spectator = await join(id, 'Зритель', null, true);
@@ -78,7 +79,9 @@ try {
   await b.getByRole('button', { name: 'Ответить', exact: true }).click(); await h.getByRole('button', { name: 'Верно', exact: true }).click();
   await b.waitForFunction(() => document.querySelector('.player-self .score-button')?.textContent === '100');
   await h.getByRole('button', { name: 'К таблице', exact: true }).click(); await h.getByRole('button', { name: 'Проверка, 200', exact: true }).click();
-  await a.getByRole('button', { name: 'Пас', exact: true }).click(); assert.equal(await a.getByRole('button', { name: 'Готов — открыть кнопки', exact: true }).count(), 0);
+  await a.getByRole('button', { name: 'Пас', exact: true }).click();
+  await a.getByRole('button', { name: /Пас — вы пропускаете вопрос/ }).waitFor();
+  assert.equal(await a.getByRole('button', { name: 'Готов — открыть кнопки', exact: true }).count(), 0);
   await b.getByRole('button', { name: 'Готов — открыть кнопки', exact: true }).click(); await b.getByRole('button', { name: /Я знаю ответ/ }).waitFor();
   await audit(h, 'custom light question'); await audit(b, 'players open question'); await shot(b, 'player-opens-buttons');
   await b.getByRole('button', { name: 'Пас', exact: true }).click(); await h.getByRole('heading', { name: 'Второй ответ', exact: true }).waitFor();

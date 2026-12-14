@@ -89,6 +89,7 @@ try {
   await blitz.h.getByRole('button', { name: 'Открыть кнопки', exact: true }).click();
   assert.equal(await x.getByRole('progressbar', { name: 'Осталось времени' }).getAttribute('max'), '15');
   await x.getByRole('button', { name: /Я знаю ответ/ }).click();
+  await x.getByRole('textbox', { name: 'Ваш ответ' }).waitFor();
   assert.equal(await x.getByRole('progressbar', { name: 'Осталось времени' }).getAttribute('max'), '10');
   await x.getByRole('textbox', { name: 'Ваш ответ' }).fill('Ответ для ручной оценки'); await x.getByRole('button', { name: 'Ответить', exact: true }).click();
   await blitz.h.getByRole('button', { name: 'Верно', exact: true }).click();
