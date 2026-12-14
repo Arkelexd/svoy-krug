@@ -1,0 +1,15 @@
+node_modules
+dist/
+release/*
+!release/.gitkeep
+data/
+test-results/
+*.log
+*.pid
+*.zip
+test-home.png
+VALIDATION.json
+artifacts/
+.env
+.env.*
+!.env.example

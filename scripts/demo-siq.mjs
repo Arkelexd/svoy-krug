@@ -1,0 +1,11 @@
+import { ZipFile } from 'yazl';
+import { createWriteStream } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { makeDemo } from '../server/demo.js';
+const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const p = makeDemo();
+const xml = `<?xml version="1.0" encoding="utf-8"?><package name="${p.name}" version="5" xmlns="https://github.com/VladimirKhil/SI/blob/master/assets/siq_5.xsd"><info><authors><author>${esc(p.author)}</author></authors><comments>${esc(p.description)}</comments></info><rounds>${p.rounds.map(r => `<round name="${esc(r.name)}"><themes>${r.themes.map(t => `<theme name="${esc(t.name)}"><questions>${t.questions.map(q => `<question price="${q.price}"><params><param name="question" type="content"><item>${esc(q.content[0].value)}</item></param></params><right><answer>${esc(q.answers[0])}</answer></right></question>`).join('')}</questions></theme>`).join('')}</themes></round>`).join('')}</rounds></package>`;
+await mkdir(new URL('../packages', import.meta.url), { recursive: true });
+const zip = new ZipFile(); zip.addBuffer(Buffer.from(xml), 'content.xml'); zip.end();
+await new Promise((resolve, reject) => { zip.outputStream.pipe(createWriteStream(new URL('../packages/Хорошая-компания.siq', import.meta.url))).on('close', resolve).on('error', reject); });
+console.log('Готов пакет на 60 вопросов: packages/Хорошая-компания.siq');

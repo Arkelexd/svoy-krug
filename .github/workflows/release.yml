@@ -1,0 +1,114 @@
+name: Проверки и выпуск Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Тесты и браузеры
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Серверные тесты и палитры
+        run: npm test
+      - name: Проверка runtime-зависимостей
+        run: npm audit --omit=dev --audit-level=high
+      - name: Production-сборка
+        run: npm run build
+      - name: Установка браузера
+        run: |
+          node node_modules/playwright-core/cli.js install --with-deps chromium
+          node --input-type=module -e "import { chromium } from 'playwright-core'; console.log('CHROMIUM_PATH=' + chromium.executablePath())" >> "$GITHUB_ENV"
+      - name: Классика и пять пресетов
+        run: npm run test:browser
+      - name: Блиц, Риск и загрузка медиа
+        run: npm run test:modes
+      - name: Кнопки игроков и своя палитра
+        run: npm run test:features
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: browser-screenshots
+          path: test-results/
+          retention-days: 7
+
+  release-plan:
+    name: Проверка версии
+    needs: checks
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Новый номер или незаконченный черновик
+        id: plan
+        run: node scripts/github-release.mjs plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  windows-release:
+    name: Windows x64 и публикация
+    needs: [checks, release-plan]
+    if: needs.release-plan.outputs.publish == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run package:win
+      - name: Запуск готового EXE и проверка сервера
+        run: ./scripts/smoke-windows.ps1
+      - name: ZIP и контрольные суммы
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Compress-Archive -Path release/SvoyKrug-win32-x64 -DestinationPath artifacts/SvoyKrug-Windows-x64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP creation failed' }
+          git archive --format=zip --prefix=svoy-krug/ --output=artifacts/SvoyKrug-source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive creation failed' }
+          $lines = 'SvoyKrug-Windows-x64.zip', 'SvoyKrug-source.zip' | ForEach-Object {
+            $hash = (Get-FileHash "artifacts/$_" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $_"
+          }
+          $lines | Set-Content artifacts/SHA256SUMS.txt -Encoding utf8NoBOM
+      - name: Публикация полностью загруженного релиза
+        run: node scripts/github-release.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
