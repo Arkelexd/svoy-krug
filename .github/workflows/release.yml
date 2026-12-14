@@ -100,7 +100,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
           Compress-Archive -Path release/SvoyKrug-win32-x64 -DestinationPath artifacts/SvoyKrug-Windows-x64.zip
-          if ($LASTEXITCODE -ne 0) { throw 'ZIP creation failed' }
+          if (-not (Test-Path artifacts/SvoyKrug-Windows-x64.zip)) { throw 'ZIP creation failed' }
           git archive --format=zip --prefix=svoy-krug/ --output=artifacts/SvoyKrug-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Source archive creation failed' }
           $lines = 'SvoyKrug-Windows-x64.zip', 'SvoyKrug-source.zip' | ForEach-Object {

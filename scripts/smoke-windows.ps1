@@ -13,8 +13,8 @@ try {
         Start-Sleep -Seconds 1
     }
     if (-not $ready) { throw "Packaged EXE did not start version $version" }
-    $home = Invoke-WebRequest 'http://127.0.0.1:3000/' -TimeoutSec 5
-    if ($home.StatusCode -ne 200 -or $home.Content -notmatch '/assets/index-') { throw 'Packaged UI is unavailable' }
+    $gamePageResponse = Invoke-WebRequest 'http://127.0.0.1:3000/' -TimeoutSec 5
+    if ($gamePageResponse.StatusCode -ne 200 -or $gamePageResponse.Content -notmatch '/assets/index-') { throw 'Packaged UI is unavailable' }
     $packages = Invoke-RestMethod 'http://127.0.0.1:3000/api/packages' -TimeoutSec 5
     if (-not ($packages | Where-Object { $_.id -eq 'demo' })) { throw 'Demo package missing' }
     @{
