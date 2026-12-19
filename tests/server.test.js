@@ -52,17 +52,17 @@ test('two real Socket.IO clients: authenticated state, protected upload, scoring
 
 test('download page survives builds; only allowed files are sent as attachments with range support', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'sk-download-'));
-  await writeFile(path.join(dir, 'SvoyKrug-1.3.0-Windows-x64.zip'), Buffer.from('PK-test-archive'));
+  await writeFile(path.join(dir, 'SvoyKrug-1.4.0-Windows-x64.zip'), Buffer.from('PK-test-archive'));
   await writeFile(path.join(dir, 'private.txt'), 'not a release');
   const server = await startServer({ port: 0, host: '127.0.0.1', dataDir: path.join(dir, 'data'), downloadsDir: dir });
   t.after(async () => { await server.close(); await rm(dir, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${server.port}`;
   const page = await fetch(`${base}/download.html`); assert.equal(page.status, 200);
-  assert.match(await page.text(), /Обновление 1\.3\.0/i);
-  const zip = await fetch(`${base}/downloads/SvoyKrug-1.3.0-Windows-x64.zip`);
+  assert.match(await page.text(), /Обновление 1\.4\.0/i);
+  const zip = await fetch(`${base}/downloads/SvoyKrug-1.4.0-Windows-x64.zip`);
   assert.equal(zip.status, 200); assert.match(zip.headers.get('content-disposition'), /attachment/);
   assert.equal(zip.headers.get('cache-control'), 'no-store'); assert.equal(await zip.text(), 'PK-test-archive');
-  const partial = await fetch(`${base}/downloads/SvoyKrug-1.3.0-Windows-x64.zip`, { headers: { range: 'bytes=0-1' } });
+  const partial = await fetch(`${base}/downloads/SvoyKrug-1.4.0-Windows-x64.zip`, { headers: { range: 'bytes=0-1' } });
   assert.equal(partial.status, 206); assert.equal(await partial.text(), 'PK');
   assert.equal((await fetch(`${base}/downloads/private.txt`)).status, 404);
 });

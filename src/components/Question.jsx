@@ -52,15 +52,15 @@ function PlayerControls({ room, act, canBuzz, canPass, passed }) {
   const playerControl = room.settings.buzzControl === 'players' && q.status === 'reading';
   const requested = q.openRequests.includes(room.me.id);
   const canRequest = playerControl && !room.paused && !passed && q.loaded.includes(room.me.id);
-  if (room.phase === 'reveal') return <div className="player-question-panel"><p>Хороший вопрос! Ждём следующего.</p></div>;
+  if (room.phase === 'reveal') return <div className="player-question-panel"><p>{room.settings.bot ? 'Бот продолжит игру автоматически.' : 'Хороший вопрос! Ждём следующего.'}</p></div>;
   if (q.buzzerId === room.me.id && q.status === 'answering') return <div className="player-question-panel">
     {q.submitted ? <p><Check size={18} /> Ответ отправлен. Ведущий оценивает.</p> : <form className="answer-form" onSubmit={e => { e.preventDefault(); act('answer', { text: answer, questionId: q.id }); }}>
-      <input aria-label="Ваш ответ" maxLength={500} placeholder={q.answerTimedOut ? 'Время истекло — ждём ведущего' : 'Ответьте голосом или напишите здесь'} value={answer} onChange={e => setAnswer(e.target.value)} disabled={q.answerTimedOut || room.paused} />
+      <input aria-label="Ваш ответ" maxLength={500} autoFocus={room.settings.bot} placeholder={room.settings.bot ? 'Напишите ответ для бота' : q.answerTimedOut ? 'Время истекло — ждём ведущего' : 'Ответьте голосом или напишите здесь'} value={answer} onChange={e => setAnswer(e.target.value)} disabled={q.answerTimedOut || room.paused} />
       <Button type="submit" disabled={!answer.trim() || q.answerTimedOut || room.paused}><Send size={17} /> Ответить</Button>
     </form>}
   </div>;
   if (room.me.role !== 'player') return <div className="player-question-panel"><p><Eye size={17} /> Вы наблюдаете за игрой.</p></div>;
-  const status = passed ? 'Пас — вы пропускаете вопрос' : q.attempts.includes(room.me.id) ? 'Вы уже отвечали' : q.status === 'reading' ? playerControl ? 'Кнопки откроет первый готовый игрок' : 'Ведущий скоро откроет кнопки' : q.status === 'timeup' ? 'Время на вопрос истекло' : q.status === 'open' ? 'Загружаем вопрос…' : 'Сейчас отвечает другой игрок';
+  const status = passed ? 'Пас — вы пропускаете вопрос' : q.attempts.includes(room.me.id) ? (room.settings.bot ? 'Ответ не засчитан' : 'Вы уже отвечали') : q.status === 'reading' ? playerControl ? 'Кнопки откроет первый готовый игрок' : room.settings.bot ? 'Бот скоро откроет кнопки' : 'Ведущий скоро откроет кнопки' : q.status === 'timeup' ? 'Время на вопрос истекло' : q.status === 'open' ? 'Загружаем вопрос…' : 'Сейчас отвечает другой игрок';
   return <div className="player-question-panel">
     {room.settings.mode === 'risk' && !passed && !q.attempts.includes(room.me.id) && <label className="risk-choice"><input type="checkbox" aria-label="Риск ×2" checked={q.riskPlayers.includes(room.me.id)} disabled={room.paused || !canPass} onChange={e => act('risk', { enabled: e.target.checked, questionId: q.id })} /><span><b>Риск ×2</b> Удвоить очки и штраф за свой ответ</span></label>}
     <div className="player-actions">
@@ -71,6 +71,7 @@ function PlayerControls({ room, act, canBuzz, canPass, passed }) {
       {!passed && !q.attempts.includes(room.me.id) && <Button variant="secondary" className="pass-button" aria-label="Пас" title="Пропустить этот вопрос без штрафа (P / З)" disabled={!canPass} onClick={() => act('pass', { questionId: q.id })}><Hand size={18} /><span>Пас</span><kbd>P</kbd></Button>}
     </div>
     {playerControl && !passed && <p className="pass-hint">«Готов» открывает кнопки для всех. {room.settings.waitForLoad ? 'Если кто-то ещё загружается, дождёмся его автоматически.' : 'Сразу после этого можно нажимать кнопку ответа.'}</p>}
+    {room.settings.bot && canBuzz && !q.extraBy && <Button variant="secondary" onClick={() => act('requestTime', { questionId: q.id })}><Plus size={16} />Попросить у бота ещё 15 секунд</Button>}
     <p className="pass-hint">{passed ? 'Очки не сняты. На следующем вопросе кнопка снова будет доступна.' : 'Пас — без штрафа. Если никто не захочет отвечать, покажем правильный ответ.'}</p>
   </div>;
 }
@@ -102,15 +103,17 @@ export default function Question({ room, act }) {
     <div className="question-stage">
       <div className="question-stage-header"><span>{q.theme}</span><b>{scoreText(q.price)}<small>ОЧКОВ</small></b></div>
       <div className="question-reading-status"><span className={`status-dot ${q.status === 'open' ? '' : 'status-dot-muted'}`} />{label}{seconds !== null && <span className={`question-clock ${seconds <= 5 ? 'clock-warning' : ''}`}><Hourglass size={14} />{seconds} с</span>}</div>
-      {seconds !== null && <progress className={`stage-timer ${seconds <= 5 ? 'stage-timer-warning' : ''}`} aria-label="Осталось времени" max={Math.max(seconds, q.status === 'answering' ? room.settings.answerSeconds : room.settings.questionSeconds)} value={seconds} />}
+      {seconds !== null && <progress className={`stage-timer ${seconds <= 5 ? 'stage-timer-warning' : ''}`} aria-label="Осталось времени" max={Math.max(seconds, reveal ? 7 : q.status === 'answering' ? room.settings.answerSeconds : room.settings.questionSeconds + (q.extraBy ? 15 : 0))} value={seconds} />}
       {reveal ? <div className="revealed-answer">
         <span className="answer-mark"><Check size={30} /></span><h2>{q.answers?.join(' / ') || 'Ответ указан в медиа'}</h2>
         <Media key={`${q.id}-answer`} items={q.answerContent || []} />
+        {q.closeReason === 'ungradable' && <p>Бот не может проверить этот вопрос. Пропуск без штрафа.</p>}
         {q.outcome && <div className="outcome"><Trophy size={16} />{q.outcome.name} · +{q.outcome.delta}</div>}
         {q.closeReason === 'everyoneDone' && <p className="answer-comment"><Hand size={15} /> Все доступные игроки ответили или выбрали «Пас».</p>}
         {q.comments && <p className="answer-comment">{q.comments}</p>}
       </div> : <Media key={q.id} items={q.content} onReady={loaded} />}
       {!reveal && q.status === 'answering' && <div className="buzzer-notice"><Zap size={20} /><span>{mine ? 'Вы первый! Дайте ответ.' : `${answering?.name || 'Игрок'} нажал первым.`}{q.answerTimedOut && ' Время ответа истекло.'}{q.submitted && (host || mine) && <strong>«{q.submitted}»</strong>}</span></div>}
+      {!reveal && q.extraBy && <div className="passed-note" role="status">Бот добавил 15 секунд всем по просьбе игрока {room.members.find(p => p.id === q.extraBy)?.name || 'за столом'}</div>}
       {!reveal && q.passed.length > 0 && <div className="passed-note" role="status"><Hand size={14} />Пас: {room.members.filter(p => q.passed.includes(p.id)).map(p => p.name).join(', ')}</div>}
       {!reveal && q.openedBy && room.settings.buzzControl === 'players' && <div className="passed-note">Кнопки открыл: {room.members.find(p => p.id === q.openedBy)?.name || 'ведущий'}</div>}
     </div>

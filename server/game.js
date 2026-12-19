@@ -1,3 +1,4 @@
+import { matches, variants } from './bot.js';
 import { randomBytes, randomUUID, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { packageSummary } from './demo.js';
 
@@ -6,7 +7,7 @@ const token = () => randomBytes(32).toString('hex');
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 
 export class Room {
-  constructor({ name, hostName, password, pack, questionSeconds = 30, negative = true, mode = 'classic', blitzQuestions = 10, waitForLoad = false, buzzControl = 'host' }) {
+  constructor({ name, hostName, password, pack, questionSeconds = 30, negative = true, mode = 'classic', blitzQuestions = 10, waitForLoad = false, buzzControl = 'host', bot = false }) {
     this.id = randomBytes(3).toString('hex').toUpperCase();
     this.name = clean(name) || 'Вечер в своём кругу';
     this.salt = randomBytes(16).toString('hex');
@@ -14,11 +15,12 @@ export class Room {
     this.pack = pack; this.phase = 'lobby'; this.roundIndex = 0; this.used = new Set();
     assert(['classic', 'blitz', 'risk'].includes(mode), 'Неизвестный режим игры.');
     assert(['host', 'players'].includes(buzzControl), 'Выберите, кто открывает кнопки.');
-    this.settings = { mode, buzzControl, blitzQuestions: [5, 10, 20].includes(Number(blitzQuestions)) ? Number(blitzQuestions) : 10, waitForLoad: waitForLoad === true, questionSeconds: mode === 'blitz' ? 15 : Math.max(10, Math.min(120, Number(questionSeconds) || 30)), answerSeconds: mode === 'blitz' ? 10 : 20, negative: mode === 'risk' || negative !== false };
+    assert(typeof bot === 'boolean', 'Неверный тип ведущего.');
+    this.settings = { mode, bot, buzzControl: bot ? 'bot' : buzzControl, blitzQuestions: [5, 10, 20].includes(Number(blitzQuestions)) ? Number(blitzQuestions) : 10, waitForLoad: waitForLoad === true, questionSeconds: mode === 'blitz' ? 15 : Math.max(10, Math.min(120, Number(questionSeconds) || 30)), answerSeconds: mode === 'blitz' ? 10 : 20, negative: mode === 'risk' || negative !== false };
     this.blitzQueue = []; this.blitzIndex = 0;
     this.members = new Map(); this.chat = []; this.log = []; this.question = null; this.paused = false; this.chooserId = null; this.lastJudgement = null;
     this.createdAt = Date.now(); this.lastActivity = Date.now();
-    const host = this.addMember(hostName || 'Ведущий', 'host'); this.hostId = host.id;
+    const host = this.addMember(hostName || (bot ? 'Игрок' : 'Ведущий'), bot ? 'player' : 'host'); this.hostId = host.id;
     this.note('Комната создана. Можно звать друзей.');
   }
   addMember(name, role) {
@@ -52,17 +54,21 @@ export class Room {
       this.question.loaded = this.question.loaded.filter(id => id !== member.id);
       this.question.loadErrors = this.question.loadErrors.filter(id => id !== member.id);
     }
-    if (!member.sockets.size && member.role === 'host' && ['board', 'question', 'reveal'].includes(this.phase) && !this.paused) {
-      this.pause(); this.note('Ведущий отключился. Игра на паузе.');
+    if (!member.sockets.size && member.id === this.hostId && ['board', 'question', 'reveal'].includes(this.phase) && !this.paused) {
+      this.pause(); this.note('Создатель отключился. Игра на паузе.');
     }
+    if (this.settings.bot && this.chooserId === member.id && !member.sockets.size)
+      this.chooserId = this.players.find(p => p.sockets.size)?.id || this.hostId;
     this.tryPlayerOpen();
   }
   pause() {
     this.paused = true;
+    if (this.boardUntil) { this.boardLeft = this.boardUntil - Date.now(); this.boardUntil = null; }
     if (this.question?.deadline) { this.question.remaining = Math.max(0, this.question.deadline - Date.now()); this.question.deadline = null; }
   }
   resume() {
     this.paused = false;
+    if (this.boardLeft != null) { this.boardUntil = Date.now() + this.boardLeft; this.boardLeft = null; }
     if (this.question && this.question.remaining != null) { this.question.deadline = Date.now() + this.question.remaining; delete this.question.remaining; }
     this.tryPlayerOpen();
   }
@@ -81,7 +87,7 @@ export class Room {
     const q = this.question;
     assert(this.phase === 'question' && q.status === 'reading', 'Кнопки уже открыты.');
     assert(!this.settings.waitForLoad || this.allLoaded || force, 'Не все игроки загрузили вопрос. Дождитесь их или откройте кнопки принудительно.');
-    if (force && !this.allLoaded) this.note('Ведущий открыл кнопки до завершения загрузки у всех игроков.');
+    if (force && !this.settings.bot && !this.allLoaded) this.note('Ведущий открыл кнопки до завершения загрузки у всех игроков.');
     q.forceOpened = force; q.openedBy = opener?.id || this.hostId;
     q.status = 'open'; q.deadline = Date.now() + this.settings.questionSeconds * 1000;
     if (opener) this.note(`${opener.name} открыл кнопки для всех. Можно отвечать!`);
@@ -98,6 +104,8 @@ export class Room {
     assert(item && !this.used.has(item.id), 'Этот вопрос недоступен.');
     this.used.add(item.id); this.phase = 'question'; this.lastJudgement = null;
     this.question = { id: item.id, theme: theme.name, status: 'reading', deadline: null, buzzerId: null, attempts: [], passed: [], riskPlayers: [], loaded: [], loadErrors: [], openRequests: [], openedBy: null, submitted: '', answerTimedOut: false, outcome: null };
+    this.boardUntil = null;
+    if (this.settings.bot) this.question.deadline = Date.now() + (this.settings.waitForLoad ? 12000 : 1500);
     this.note(`${theme.name} за ${item.price}.`);
   }
   startBlitz() {
@@ -110,11 +118,79 @@ export class Room {
   revealIfEveryoneDone() {
     const q = this.question;
     if (this.phase !== 'question' || !q.passed.length || q.status === 'answering' || this.players.some(p => this.canAnswer(p))) return false;
-    this.phase = 'reveal'; q.deadline = null; q.closeReason = 'everyoneDone';
+    this.reveal(); q.closeReason = 'everyoneDone';
     this.note('Все доступные игроки ответили или выбрали «Пас». Показан правильный ответ.');
     return true;
   }
+  judge(correct) {
+    const q = this.question;
+    const player = this.members.get(q.buzzerId); assert(player, 'Игрок вышел. Откройте ответ.');
+    const price = this.currentItem.price * (q.riskPlayers.includes(player.id) ? 2 : 1);
+    const delta = correct ? price : this.settings.negative ? -price : 0;
+    if (!this.settings.bot) this.lastJudgement = { question: structuredClone(q), playerId: player.id, score: player.score, chooserId: this.chooserId };
+    player.score += delta;
+    this.note(`${player.name}: ${correct ? 'верно' : 'неверно'} (${delta >= 0 ? '+' : ''}${delta}).`);
+    q.deadline = null;
+    if (correct) { q.outcome = { name: player.name, correct: true, delta }; this.chooserId = player.id; this.reveal(); }
+    else {
+      q.buzzerId = null; q.submitted = ''; q.answerTimedOut = false;
+      const eligible = this.players.some(p => this.canAnswer(p));
+      q.status = eligible && q.remainingQuestion > 0 ? 'open' : 'timeup';
+      if (q.status === 'open') q.deadline = Date.now() + q.remainingQuestion;
+      if (this.settings.bot && q.status === 'timeup') this.reveal();
+      else this.revealIfEveryoneDone();
+    }
+  }
+  reveal() {
+    this.phase = 'reveal';
+    this.question.deadline = this.settings.bot ? Date.now() + 7000 : null;
+  }
+  advanceBlitz() {
+    if (this.blitzIndex + 1 >= this.blitzQueue.length) { this.phase = 'finished'; this.note('Блиц завершён. Спасибо за игру!'); }
+    else { this.blitzIndex++; const next = this.blitzQueue[this.blitzIndex]; this.roundIndex = next.roundIndex; this.selectQuestion(next.id); }
+  }
+  botBoard(now) {
+    this.question = null;
+    while (this.round && !this.round.themes.some(t => t.questions.some(q => !this.used.has(q.id)))) {
+      if (this.roundIndex + 1 >= this.pack.rounds.length) {
+        this.phase = 'finished'; this.note('Игра завершена. Спасибо за вечер!'); return;
+      }
+      this.roundIndex++; this.note(`Начался ${this.round.name}.`);
+    }
+    this.phase = 'board';
+    this.boardUntil = now + 20000;
+    if (!this.members.get(this.chooserId)?.sockets.size)
+      this.chooserId = this.players.find(p => p.sockets.size)?.id || this.hostId;
+  }
+  botTick(now) {
+    const q = this.question;
+    if (this.phase === 'board' && this.boardUntil != null && now >= this.boardUntil) {
+      const choices = this.round.themes.flatMap(t => t.questions).filter(v => !this.used.has(v.id));
+      this.selectQuestion(choices[randomInt(choices.length)].id); return true;
+    }
+    if (!q || !['question','reveal'].includes(this.phase)) return false;
+    const due = q.deadline != null && now >= q.deadline;
+    if (this.phase === 'reveal') {
+      if (!due) return false;
+      q.deadline = null;
+      if (this.settings.mode === 'blitz') this.advanceBlitz();
+      else this.botBoard(now);
+    } else if (q.status === 'reading') {
+      if (!due) return false;
+      if (!variants(this.currentItem).length || this.currentItem.content.every(c => c.type === 'notice')) {
+        q.closeReason = 'ungradable'; this.note('Бот пропустил вопрос без текста ответа или условия.'); this.reveal();
+      } else {
+        this.openButtons({force: !this.allLoaded});
+        q.openedBy = null;
+      }
+    } else if (!due) return false;
+    else if (q.status === 'answering') {
+      this.note('Время ответа истекло.'); this.judge(false);
+    } else { this.note('Время на вопрос истекло.'); this.reveal(); }
+    return true;
+  }
   tick(now = Date.now()) {
+    if (this.settings.bot) return !this.paused && this.botTick(now);
     const q = this.question;
     if (this.paused || this.phase !== 'question' || !q?.deadline || now < q.deadline) return false;
     q.deadline = null;
@@ -129,7 +205,8 @@ export class Room {
     this.lastActivity = Date.now(); this.tick();
     const host = member.role === 'host';
     const hostOnly = ['start', 'setBuzzControl', 'openBuzz', 'judge', 'undoJudge', 'reveal', 'board', 'nextRound', 'nextQuestion', 'finish', 'pause', 'score', 'kick', 'reset', 'chooser', 'extend'];
-    if (hostOnly.includes(action)) assert(host, 'Это действие доступно только ведущему.');
+    const organizer = member.id === this.hostId && ['start', 'pause', 'finish', 'reset', 'kick'].includes(action);
+    if (hostOnly.includes(action)) assert(host || organizer, 'Это действие доступно только ведущему.');
     if (this.paused && !['pause', 'chat', 'score', 'kick', 'finish', 'questionLoaded'].includes(action)) throw new Error('Игра на паузе.');
     const q = this.question;
     if (action !== 'questionLoaded' && data.questionId != null) assert(q?.id === data.questionId, 'Этот вопрос уже завершён.');
@@ -145,7 +222,9 @@ export class Room {
       case 'start':
         assert(this.phase === 'lobby', 'Игра уже началась.');
         this.phase = 'board'; this.chooserId = this.players.find(p => p.sockets.size)?.id || null; this.note('Игра началась. Удачи всем!');
-        if (this.settings.mode === 'blitz') this.startBlitz(); break;
+        if (this.settings.mode === 'blitz') this.startBlitz();
+        else if (this.settings.bot) this.botBoard(Date.now());
+        break;
       case 'select': {
         assert(this.phase === 'board', 'Дождитесь таблицы вопросов.');
         assert(this.settings.mode !== 'blitz', 'В блице вопросы выбираются автоматически.');
@@ -157,7 +236,10 @@ export class Room {
         if (this.phase !== 'question' || data.questionId !== q?.id) break;
         assert(typeof data.ok === 'boolean', 'Не указан статус загрузки.');
         q.loaded = q.loaded.filter(id => id !== member.id); q.loadErrors = q.loadErrors.filter(id => id !== member.id);
-        (data.ok ? q.loaded : q.loadErrors).push(member.id); this.tryPlayerOpen(); break;
+        (data.ok ? q.loaded : q.loadErrors).push(member.id);
+        if (this.settings.bot && this.settings.waitForLoad && !this.paused && q.status === 'reading' && this.allLoaded)
+          q.deadline = Math.min(q.deadline, Date.now() + 1500);
+        this.tryPlayerOpen(); break;
       case 'requestBuzz':
         assert(member.role === 'player' && this.settings.buzzControl === 'players' && this.phase === 'question', 'Сейчас игроки не открывают кнопки.');
         if (q.status !== 'reading') break; // Two ready clicks must never reset an already running timer.
@@ -191,25 +273,13 @@ export class Room {
       case 'answer':
         assert(this.phase === 'question' && q.status === 'answering' && q.buzzerId === member.id && !q.answerTimedOut, 'Сейчас отвечает другой игрок или время истекло.');
         assert(!q.submitted, 'Ответ уже отправлен. Дождитесь оценки ведущего.');
-        q.submitted = clean(data.text, 500); assert(q.submitted, 'Введите ответ.'); q.deadline = null; this.note(`${member.name} отправил ответ ведущему.`); break;
+        q.submitted = clean(data.text, 500); assert(q.submitted, 'Введите ответ.'); q.deadline = null; if (this.settings.bot) this.judge(matches(this.currentItem, q.submitted));
+        else this.note(`${member.name} отправил ответ ведущему.`);
+        break;
       case 'judge': {
         assert(this.phase === 'question' && q.status === 'answering' && q.buzzerId, 'Нет ответа для оценки.');
         assert(typeof data.correct === 'boolean', 'Не указана оценка ответа.');
-        const player = this.members.get(q.buzzerId); assert(player, 'Игрок вышел. Откройте ответ.');
-        const price = this.currentItem.price * (q.riskPlayers.includes(player.id) ? 2 : 1);
-        const delta = data.correct ? price : this.settings.negative ? -price : 0;
-        this.lastJudgement = { question: structuredClone(q), playerId: player.id, score: player.score, chooserId: this.chooserId };
-        player.score += delta;
-        this.note(`${player.name}: ${data.correct ? 'верно' : 'неверно'} (${delta >= 0 ? '+' : ''}${delta}).`);
-        q.deadline = null;
-        if (data.correct) { q.outcome = { name: player.name, correct: true, delta }; this.chooserId = player.id; this.phase = 'reveal'; }
-        else {
-          q.buzzerId = null; q.submitted = ''; q.answerTimedOut = false;
-          const eligible = this.players.some(p => this.canAnswer(p));
-          q.status = eligible && q.remainingQuestion > 0 ? 'open' : 'timeup';
-          if (q.status === 'open') q.deadline = Date.now() + q.remainingQuestion;
-          this.revealIfEveryoneDone();
-        }
+        this.judge(data.correct);
         break;
       }
       case 'undoJudge': {
@@ -226,13 +296,20 @@ export class Room {
       case 'nextQuestion':
         assert(this.settings.mode === 'blitz' && this.phase === 'reveal', 'Сначала раскройте ответ в блице.');
         this.lastJudgement = null;
-        if (this.blitzIndex + 1 >= this.blitzQueue.length) { this.phase = 'finished'; this.note('Блиц завершён. Спасибо за игру!'); }
-        else { this.blitzIndex++; const next = this.blitzQueue[this.blitzIndex]; this.roundIndex = next.roundIndex; this.selectQuestion(next.id); }
+        this.advanceBlitz();
         break;
       case 'nextRound':
         assert(this.phase === 'board', 'Сначала вернитесь к таблице.');
         assert(this.roundIndex + 1 < this.pack.rounds.length, 'Это последний раунд.');
         this.roundIndex++; this.note(`Начался ${this.round.name}.`); break;
+      case 'requestTime':
+        assert(this.settings.bot && this.phase === 'question' && q.status === 'open' && data.questionId === q.id && this.canAnswer(member), 'Сейчас нельзя запросить время.');
+        if (!q.extraBy) {
+          q.extraBy = member.id;
+          q.deadline += 15000;
+          this.note(`${member.name} попросил больше времени. Бот добавил 15 секунд всем.`);
+        }
+        break;
       case 'extend':
         assert(this.phase === 'question' && ['open', 'timeup'].includes(q.status), 'Нельзя продлить этот этап.');
         q.status = 'open'; q.deadline = Math.max(Date.now(), q.deadline || 0) + 15000; break;
@@ -248,12 +325,12 @@ export class Room {
         assert(data.id !== this.hostId && this.members.has(data.id), 'Нельзя удалить ведущего.');
         assert(q?.buzzerId !== data.id || this.phase !== 'question', 'Сначала оцените ответ этого игрока.');
         this.lastJudgement = null;
-        this.note(`${this.members.get(data.id).name} удалён из комнаты.`); this.members.delete(data.id); if (this.chooserId === data.id) this.chooserId = null; this.revealIfEveryoneDone(); this.tryPlayerOpen(); break;
+        this.note(`${this.members.get(data.id).name} удалён из комнаты.`); this.members.delete(data.id); if (this.chooserId === data.id) this.chooserId = this.settings.bot ? this.hostId : null; this.revealIfEveryoneDone(); this.tryPlayerOpen(); break;
       }
       case 'finish': assert(this.phase !== 'lobby' && this.phase !== 'finished', 'Игра ещё не началась или уже завершена.'); this.phase = 'finished'; this.paused = false; if (q) q.deadline = null; this.note('Игра завершена. Спасибо за вечер!'); break;
       case 'reset':
         assert(this.phase === 'finished', 'Сначала завершите игру.');
-        this.phase = 'lobby'; this.roundIndex = 0; this.used.clear(); this.question = null; this.paused = false; this.chooserId = null; this.lastJudgement = null;
+        this.boardLeft = this.boardUntil = null; this.phase = 'lobby'; this.roundIndex = 0; this.used.clear(); this.question = null; this.paused = false; this.chooserId = null; this.lastJudgement = null;
         this.blitzQueue = []; this.blitzIndex = 0;
         this.players.forEach(p => { p.score = 0; p.ready = false; }); this.note('Новая игра. Снова собираемся!'); break;
       default: throw new Error('Неизвестное действие.');
@@ -265,7 +342,7 @@ export class Room {
     const q = this.question; const item = this.currentItem;
     return {
       id: this.id, name: this.name, phase: this.phase, paused: this.paused, locked: !!this.passwordHash,
-      me: { id: member.id, name: member.name, role: member.role },
+      me: { owner: member.id === this.hostId, id: member.id, name: member.name, role: member.role },
       settings: this.settings, pack: packageSummary(this.pack), roundIndex: this.roundIndex, roundsTotal: this.pack.rounds.length,
       ...(this.settings.mode === 'blitz' ? { progress: { current: this.blitzIndex + 1, total: this.blitzQueue.length || Math.min(this.settings.blitzQuestions, this.pack.rounds.flatMap(r => r.themes.flatMap(t => t.questions)).length) } } : {}),
       round: { name: this.round.name, themes: this.round.themes.map(t => ({ id: t.id, name: t.name, questions: t.questions.map(v => ({ id: v.id, price: v.price, used: this.used.has(v.id) })) })) },

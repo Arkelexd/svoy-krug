@@ -40,7 +40,7 @@ export async function startServer({ port = Number(process.env.PORT) || 3000, hos
   function auth(req) {
     const room = rooms.get(clean(req.params.id || req.body?.roomId, 6).toUpperCase());
     const member = room?.authenticate(req.headers.authorization?.replace(/^Bearer /, ''));
-    if (!room || !member || member.role !== 'host') { const e = new Error('Нужны права ведущего.'); e.status = 403; throw e; }
+    if (!room || !member || member.id !== room.hostId) { const e = new Error('Нужны права ведущего.'); e.status = 403; throw e; }
     return room;
   }
   function broadcast(room) {
@@ -51,14 +51,14 @@ export async function startServer({ port = Number(process.env.PORT) || 3000, hos
       else socket.emit('state', room.view(member));
     }
   }
-  app.get('/api/health', (req, res) => res.json({ ok: true, version: '1.3.0' }));
+  app.get('/api/health', (req, res) => res.json({ ok: true, version: '1.4.0' }));
   // Enabled only on the preview server; no archives are bundled into the desktop app.
   if (downloadsDir) {
     app.get('/download.html', (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.sendFile(path.join(root, 'delivery', 'download.html'));
     });
-    const downloads = new Set(['SvoyKrug-Windows-x64.zip', 'SvoyKrug-source.zip', 'SvoyKrug-1.3.0-Windows-x64.zip', 'SvoyKrug-1.3.0-source.zip', 'SHA256SUMS.txt']);
+    const downloads = new Set(['SvoyKrug-Windows-x64.zip', 'SvoyKrug-source.zip', 'SvoyKrug-1.4.0-Windows-x64.zip', 'SvoyKrug-1.4.0-source.zip', 'SHA256SUMS.txt']);
     app.get('/downloads/:name', (req, res) => {
       if (!downloads.has(req.params.name)) return res.status(404).json({ error: 'Файл не найден.' });
       res.setHeader('Cache-Control', 'no-store');
